@@ -335,6 +335,7 @@ actor_rollout_ref:
       max_parallel_calls: 1
       max_tool_response_length: 256
       tool_response_truncate_side: middle
+      truncate_after_search: false
       use_inference_chat_template: false
       tokenization_sanity_check_mode: strict
       format: hermes

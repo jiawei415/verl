@@ -29,7 +29,7 @@ from verl.experimental.agent_loop.agent_loop import (
     ToolListWrap,
     register,
 )
-from verl.experimental.agent_loop.tool_parser import FunctionCall, ToolParser
+from verl.experimental.agent_loop.tool_parser import FunctionCall, SearchR1NativeToolParser, ToolParser
 from verl.experimental.agent_loop.utils import build_gpt_oss_tool_response_text
 from verl.tools.function_tool import FunctionTool, normalize_function_tool_return
 from verl.tools.schemas import ToolResponse
@@ -143,6 +143,9 @@ class ToolAgentLoop(AgentLoopBase):
         self.tool_schemas = [tool.tool_schema.model_dump(exclude_unset=True, exclude_none=True) for tool in tool_list]
         self.tool_parser = ToolParser.get_tool_parser(self.rollout_config.multi_turn.format, self.tokenizer)
         self.tool_parser_name = self.rollout_config.multi_turn.format
+        self.truncate_after_search = self.rollout_config.multi_turn.get("truncate_after_search", False)
+        if self.truncate_after_search and not isinstance(self.tool_parser, SearchR1NativeToolParser):
+            raise ValueError("truncate_after_search requires multi_turn.format=search_r1_native")
 
         self.prompt_length = self.rollout_config.prompt_length
         self.response_length = self.rollout_config.response_length
@@ -315,6 +318,19 @@ class ToolAgentLoop(AgentLoopBase):
                 if key in output.extra_fields and key in agent_data.extra_fields:
                     agent_data.extra_fields[key] = int(agent_data.extra_fields[key]) + int(output.extra_fields[key])
 
+        search_calls = None
+        if self.truncate_after_search:
+            prefix_length, search_calls = await asyncio.get_running_loop().run_in_executor(
+                None, self.tool_parser.truncate_at_first_search, output.token_ids
+            )
+            removed_tokens = len(output.token_ids) - prefix_length
+            if removed_tokens:
+                output.token_ids = output.token_ids[:prefix_length]
+                if output.log_probs is not None:
+                    output.log_probs = output.log_probs[:prefix_length]
+                if output.routed_experts is not None:
+                    output.routed_experts = output.routed_experts[:-removed_tokens]
+
         agent_data.assistant_turns += 1
         agent_data.metrics["assistant_turns"] = agent_data.assistant_turns
         agent_data.response_ids = output.token_ids
@@ -368,9 +384,12 @@ class ToolAgentLoop(AgentLoopBase):
             return AgentState.TERMINATED
 
         # Extract tool calls (use per-sample tools if routed)
-        active_tools = getattr(agent_data, "_active_tools", self.tools)
-        tools = [tool.tool_schema for tool in active_tools.values()]
-        _, agent_data.tool_calls = await self.tool_parser.extract_tool_calls(agent_data.response_ids, tools)
+        if search_calls is None:
+            active_tools = getattr(agent_data, "_active_tools", self.tools)
+            tools = [tool.tool_schema for tool in active_tools.values()]
+            _, agent_data.tool_calls = await self.tool_parser.extract_tool_calls(agent_data.response_ids, tools)
+        else:
+            agent_data.tool_calls = search_calls
         if _dbg:
             print(f"{_tag} parsed n_calls={len(agent_data.tool_calls)}", flush=True)
             for i, c in enumerate(agent_data.tool_calls[:3]):

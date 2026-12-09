@@ -499,12 +499,35 @@ class SearchR1NativeToolParser(ToolParser):
         self.tool_call_end_token = "</search>"
         self.tool_call_regex = regex.compile(r"<search>(.*?)</search>", regex.DOTALL)
 
+    def truncate_at_first_search(self, response_ids: list[int]) -> tuple[int, list[FunctionCall]]:
+        """Return the sampled token prefix length and the call parsed from the text boundary."""
+        text = self.tokenizer.decode(response_ids)
+        match = self.tool_call_regex.search(text)
+        if match is None:
+            return len(response_ids), []
+
+        # Find the first original token prefix that contains the complete tag.
+        # The last retained token may also contain characters after the tag.
+        left, right = 1, len(response_ids)
+        while left < right:
+            mid = (left + right) // 2
+            if self.tool_call_regex.search(self.tokenizer.decode(response_ids[:mid])):
+                right = mid
+            else:
+                left = mid + 1
+
+        _, function_calls = self._parse_text(text[: match.end()])
+        return left, function_calls
+
     @rollout_trace_op
     async def extract_tool_calls(
         self, responses_ids: list[int], tools: list[OpenAIFunctionToolSchema] = None
     ) -> tuple[str, list[FunctionCall]]:
         loop = get_event_loop()
         text = await loop.run_in_executor(None, self.tokenizer.decode, responses_ids)
+        return self._parse_text(text)
+
+    def _parse_text(self, text: str) -> tuple[str, list[FunctionCall]]:
         if self.tool_call_start_token not in text or self.tool_call_end_token not in text:
             return text, []
 

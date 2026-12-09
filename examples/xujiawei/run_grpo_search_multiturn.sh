@@ -29,6 +29,8 @@ adv_estimator=${ADV_ESTIMATOR:-grpo}
 
 FUNCTION_TOOL_PATH=${FUNCTION_TOOL_PATH:-$SCRIPT_DIR/search_tool.py}
 MULTITURN_FORMAT=${MULTITURN_FORMAT:-search_r1}
+# Enable with MULTITURN_FORMAT=search_r1_native to keep tokens through the first search call in each turn.
+TRUNCATE_AFTER_SEARCH=${TRUNCATE_AFTER_SEARCH:-false}
 
 # Search tool env forwarded via python (already read at import time in search_tool.py).
 export RETRIEVAL_URL=${RETRIEVAL_URL:-http://localhost:8000/retrieve}
@@ -54,6 +56,7 @@ ROLLOUT=(
     actor_rollout_ref.rollout.multi_turn.max_assistant_turns=${max_turns}
     actor_rollout_ref.rollout.multi_turn.function_tool_path=${FUNCTION_TOOL_PATH}
     actor_rollout_ref.rollout.multi_turn.format=${MULTITURN_FORMAT}
+    actor_rollout_ref.rollout.multi_turn.truncate_after_search=${TRUNCATE_AFTER_SEARCH}
 )
 
 REF=("${COMMON_REF[@]}")
